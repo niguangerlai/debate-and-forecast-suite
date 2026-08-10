@@ -1,0 +1,4 @@
+interface:
+  display_name: "自适应专家辩论与推演"
+  short_description: "动态选择专家角色、复盘预测并生成可验证的情景推演报告"
+  default_prompt: "Use $debate-and-forecast to audit the previous forecast, select topic-appropriate roles, debate the evidence, and produce a falsifiable scenario report."

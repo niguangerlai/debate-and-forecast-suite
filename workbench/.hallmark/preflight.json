@@ -1,0 +1,10 @@
+{
+  "scanned_at": "2026-08-07",
+  "framework": "Next.js 16.2.6 via vinext and Vite",
+  "font_stack": ["Geist", "Geist Mono"],
+  "palette": "starter light/dark hex variables",
+  "motion": "motion-cut; no animation library installed",
+  "spacing": "no established project scale",
+  "preserve": ["vinext structure", "Tailwind v4 import", "Geist font variables"],
+  "introduce": ["Hallmark token system", "macrostructure", "accessible interaction states", "responsive rules"]
+}
