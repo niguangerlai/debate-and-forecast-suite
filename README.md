@@ -75,8 +75,14 @@ flowchart LR
 - 会议秘书长总结；
 - 上一轮预测复盘；
 - 基准、上行、下行三情景；
+- 可见的“证据入口 → 动态选角 → 交叉质询 → 风险审计 → 条件纪要”五阶段协议；
+- 冻结情景概率、登记实际结果并计算 Brier / RPS；
+- 把单一反事实变量写入下一轮议题，重新识别议题并选择参会角色；
+- 沃什/FOMC 类议题的带时间戳市场快照；快照仅作风险偏好代理，不参与情景概率计算；
 - 规则模式与 AI 深度模式双入口；
 - ChatGPT/Plus 连接引导。
+
+与 TradingAgents、MiroFish、OpenMAIC、agentic-forecasting 等项目的能力比较、许可证边界及采纳决定，见 [`workbench/docs/github-landscape.md`](./workbench/docs/github-landscape.md)。其中 AGPL 项目只用于产品思路研究，没有复制代码或素材。
 
 <table>
   <tr>
@@ -227,6 +233,8 @@ npm test
 - MCP 初始化与 CORS；
 - 工具发现和只读注解；
 - 沃什/FOMC/CTA/农场经营贷等议题的动态角色命中；
+- 市场快照主源、备用源、时间戳和失败关闭逻辑；
+- 市场快照不进入情景概率、触发器或失效条件的计算链；
 - MCP App 秘书处报告资源。
 
 ## 安全与能力边界
@@ -258,4 +266,3 @@ debate-and-forecast-suite/
 - 公开 MCP：<https://debate-council-mcp.meishanlu33.chatgpt.site>
 
 本仓库中的三部分来自已经验证和部署的确定提交，不包含工作目录中尚未提交的实验改动。
-

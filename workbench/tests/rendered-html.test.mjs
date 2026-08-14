@@ -51,6 +51,8 @@ test("server-renders the debate workbench", async () => {
   assert.match(html, /下一位发言/);
   assert.match(html, /预测复盘/);
   assert.match(html, /条件推演/);
+  assert.match(html, /从证据到条件纪要/);
+  assert.match(html, /没有证据的共识/);
   assert.match(html, /规则推演 · 非实时/);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton/i);
 });
@@ -176,11 +178,135 @@ test("removes the disposable starter preview", async () => {
     new URL("../app/DebateWorkbench.tsx", import.meta.url),
     "utf8",
   );
+  const scoringLab = await readFile(
+    new URL("../app/ForecastScoringLab.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(workbench, /onSubmit=\{startDebate\}/);
   assert.match(workbench, /selectPanel\(nextTopic\)/);
   assert.match(workbench, /buildTurns\(topic, roles, panel\.profile\)/);
   assert.match(workbench, /fetch\("\/api\/debate"/);
+  assert.match(workbench, /<CouncilDiagnostics/);
+  assert.match(workbench, /<ForecastScoringLab/);
+  assert.match(scoringLab, /先冻结概率，再登记结果/);
+  assert.match(workbench, /向下一轮注入一个变量/);
+  assert.match(workbench, /反事实变量：/);
   assert.match(layout, /Debate & Forecast Workbench/);
   assert.doesNotMatch(packageJson, /react-loading-skeleton/);
   await assert.rejects(access(new URL("../app/_sites-preview", templateRoot)));
+});
+
+test("keeps the FOMC market snapshot timestamped, sourced, and outside scenario logic", async () => {
+  const [workbench, snapshotUi, snapshotContract, collector, route, engine] =
+    await Promise.all([
+      readFile(new URL("../app/DebateWorkbench.tsx", import.meta.url), "utf8"),
+      readFile(new URL("../app/MarketSnapshot.tsx", import.meta.url), "utf8"),
+      readFile(
+        new URL("../lib/market-snapshot-contract.ts", import.meta.url),
+        "utf8",
+      ),
+      readFile(new URL("../lib/market-snapshot.ts", import.meta.url), "utf8"),
+      readFile(
+        new URL("../app/api/market-snapshot/route.ts", import.meta.url),
+        "utf8",
+      ),
+      readFile(new URL("../lib/debate-engine.ts", import.meta.url), "utf8"),
+    ]);
+
+  assert.match(snapshotContract, /沃什\|warsh\|fomc/i);
+  assert.match(snapshotContract, /仅作为同时点风险偏好代理/);
+  assert.match(snapshotContract, /不得用于推断 FOMC/);
+  assert.match(collector, /include_24hr_change=true/);
+  assert.match(collector, /include_24hr_vol=true/);
+  assert.match(collector, /include_last_updated_at=true/);
+  assert.match(collector, /CoinGecko Simple Price/);
+  assert.match(collector, /Binance Spot 24hr Ticker/);
+  assert.match(collector, /status: "degraded"/);
+  assert.match(collector, /status: "unavailable"/);
+  assert.match(collector, /quoteCurrency: "USDT"/);
+  assert.match(route, /"Cache-Control": "no-store"/);
+
+  assert.match(snapshotUi, /采集时间/);
+  assert.match(snapshotUi, /源更新时间/);
+  assert.match(snapshotUi, /不以估算值替代/);
+  assert.match(workbench, /## 市场定价快照（仅作风险偏好代理）/);
+  assert.match(workbench, /数据来源与降级记录/);
+  assert.equal((workbench.match(/<ScenarioMarketSnapshot/g) ?? []).length, 3);
+  assert.match(workbench, /未参与本情景的概率、触发器或失效条件计算/);
+
+  assert.doesNotMatch(engine, /marketSnapshot|MarketSnapshot/);
+  assert.doesNotMatch(workbench, /setBaseWeight\([^\n]*marketSnapshot/);
+  assert.doesNotMatch(workbench, /setUpsideWeight\([^\n]*marketSnapshot/);
+});
+
+test("market snapshot route prefers CoinGecko and fails closed through Binance fallback", async () => {
+  const previousFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (input) => {
+      assert.match(String(input), /api\.coingecko\.com/);
+      return Response.json({
+        bitcoin: {
+          usd_24h_change: 1.25,
+          usd_24h_vol: 12_300_000_000,
+          last_updated_at: 1_786_320_000,
+        },
+        ethereum: {
+          usd_24h_change: -0.75,
+          usd_24h_vol: 4_500_000_000,
+          last_updated_at: 1_786_320_000,
+        },
+      });
+    };
+    const primaryResponse = await workerFetch("/api/market-snapshot");
+    const primary = await primaryResponse.json();
+    assert.equal(primaryResponse.status, 200);
+    assert.equal(primaryResponse.headers.get("cache-control"), "no-store");
+    assert.equal(primary.status, "ok");
+    assert.deepEqual(
+      primary.assets.map((asset) => asset.symbol),
+      ["BTC", "ETH"],
+    );
+    assert.equal(primary.assets[0].quoteCurrency, "USD");
+    assert.equal(primary.assets[0].sourceName, "CoinGecko Simple Price");
+    assert.equal(primary.failures.length, 0);
+
+    globalThis.fetch = async (input) => {
+      if (String(input).includes("api.coingecko.com")) {
+        return new Response("rate limited", { status: 429 });
+      }
+      assert.match(String(input), /api\.binance\.com/);
+      return Response.json([
+        {
+          symbol: "BTCUSDT",
+          priceChangePercent: "0.50",
+          quoteVolume: "500000000",
+          closeTime: 1_786_320_000_000,
+        },
+        {
+          symbol: "ETHUSDT",
+          priceChangePercent: "-0.25",
+          quoteVolume: "200000000",
+          closeTime: 1_786_320_000_000,
+        },
+      ]);
+    };
+    const fallbackResponse = await workerFetch("/api/market-snapshot");
+    const fallback = await fallbackResponse.json();
+    assert.equal(fallback.status, "degraded");
+    assert.equal(fallback.assets[0].quoteCurrency, "USDT");
+    assert.equal(fallback.assets[0].sourceName, "Binance Spot 24hr Ticker");
+    assert.deepEqual(fallback.failures, [
+      { sourceName: "CoinGecko Simple Price", message: "HTTP 429" },
+    ]);
+
+    globalThis.fetch = async () => new Response("unavailable", { status: 503 });
+    const failedResponse = await workerFetch("/api/market-snapshot");
+    const failed = await failedResponse.json();
+    assert.equal(failed.status, "unavailable");
+    assert.equal(failed.failures.length, 2);
+    assert.ok(failed.assets.every((asset) => asset.change24hPct === null));
+    assert.ok(failed.assets.every((asset) => asset.volume24h === null));
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });

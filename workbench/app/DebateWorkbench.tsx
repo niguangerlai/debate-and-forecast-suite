@@ -18,6 +18,28 @@ import {
   reportToTopicProfile,
   type DeepDebateResponse,
 } from "@/lib/debate-contract";
+import {
+  MARKET_SNAPSHOT_DISCLAIMER,
+  formatSnapshotChange,
+  formatSnapshotTime,
+  formatSnapshotVolume,
+  isMarketSnapshot,
+  marketSnapshotInline,
+  shouldAttachMarketSnapshot,
+  type MarketSnapshot,
+} from "@/lib/market-snapshot-contract";
+import {
+  MarketSnapshotPanel,
+  ScenarioMarketSnapshot,
+  type MarketSnapshotLoadState,
+} from "./MarketSnapshot";
+import { CouncilDiagnostics } from "./CouncilDiagnostics";
+import {
+  ForecastScoringLab,
+  calculateScenarioScores,
+  type LockedForecast,
+  type ScenarioOutcome,
+} from "./ForecastScoringLab";
 
 type View = "debate" | "audit" | "scenario" | "report";
 type EngineMode = "rules" | "ai";
@@ -55,6 +77,16 @@ const statusLabels: Record<ClaimStatus, string> = {
   not_falsifiable: "不可证伪",
   premise_changed: "前提已改变",
 };
+
+const scenarioOutcomeLabels: Record<ScenarioOutcome, string> = {
+  downside: "下行情景",
+  base: "基准情景",
+  upside: "上行情景",
+};
+
+function statusScenarioLabel(outcome: ScenarioOutcome) {
+  return scenarioOutcomeLabels[outcome];
+}
 
 const initialClaims: Claim[] = [
   {
@@ -145,10 +177,33 @@ export function DebateWorkbench() {
   const [deepRunState, setDeepRunState] = useState<DeepRunState>("idle");
   const [deepRunMessage, setDeepRunMessage] = useState("");
   const [deepResult, setDeepResult] = useState<DeepDebateResponse | null>(null);
+  const [marketSnapshotRevision, setMarketSnapshotRevision] = useState(0);
+  const [marketSnapshotResult, setMarketSnapshotResult] = useState<{
+    key: string;
+    snapshot: MarketSnapshot | null;
+    state: MarketSnapshotLoadState;
+  }>({ key: "", snapshot: null, state: "idle" });
+  const [lockedForecast, setLockedForecast] = useState<LockedForecast | null>(null);
+  const [counterfactual, setCounterfactual] = useState("");
+  const [counterfactualMessage, setCounterfactualMessage] = useState("");
   const activeDeepResult = engineMode === "ai" ? deepResult : null;
 
   const downsideWeight = 100 - baseWeight - upsideWeight;
   const panel = useMemo(() => selectPanel(topic), [topic]);
+  const marketSnapshotApplies = useMemo(
+    () => shouldAttachMarketSnapshot(topic),
+    [topic],
+  );
+  const marketSnapshotKey = `${marketSnapshotRevision}:${topic}`;
+  const marketSnapshot =
+    marketSnapshotApplies && marketSnapshotResult.key === marketSnapshotKey
+      ? marketSnapshotResult.snapshot
+      : null;
+  const marketSnapshotState: MarketSnapshotLoadState = !marketSnapshotApplies
+    ? "idle"
+    : marketSnapshotResult.key === marketSnapshotKey
+      ? marketSnapshotResult.state
+      : "loading";
   const roles = panel.roles;
   const profile = useMemo(
     () =>
@@ -233,6 +288,45 @@ export function DebateWorkbench() {
   ]);
 
   useEffect(() => {
+    if (!marketSnapshotApplies) return;
+
+    const controller = new AbortController();
+    let active = true;
+
+    void (async () => {
+      try {
+        const response = await fetch("/api/market-snapshot", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const payload = (await response.json()) as unknown;
+        if (!response.ok || !isMarketSnapshot(payload)) {
+          throw new Error("市场快照接口未返回有效数据");
+        }
+        if (!active) return;
+        setMarketSnapshotResult({
+          key: marketSnapshotKey,
+          snapshot: payload,
+          state: "ready",
+        });
+      } catch (error) {
+        if (!active || controller.signal.aborted) return;
+        setMarketSnapshotResult({
+          key: marketSnapshotKey,
+          snapshot: null,
+          state: "error",
+        });
+        console.warn("Market snapshot unavailable", error);
+      }
+    })();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [marketSnapshotApplies, marketSnapshotKey]);
+
+  useEffect(() => {
     if (!isPlaying) return;
     if (activeTurnIndex >= turns.length - 1) return;
     const nextIndex = Math.min(activeTurnIndex + 1, turns.length - 1);
@@ -263,6 +357,9 @@ export function DebateWorkbench() {
     : 0;
 
   const report = useMemo(() => {
+    const forecastScores = lockedForecast
+      ? calculateScenarioScores(lockedForecast)
+      : null;
     const deepArguments = new Map(
       (activeDeepResult?.report.roleArguments ?? []).map((item) => [item.roleId, item]),
     );
@@ -295,6 +392,62 @@ export function DebateWorkbench() {
     const modeLine = activeDeepResult
       ? `AI 深度推演 · ${activeDeepResult.model} · ${activeDeepResult.grounded ? "已获得可点击检索引用" : "未获得检索引用"}`
       : "规则推演 · 本地议题识别与角色规则引擎";
+    const scoringSection = lockedForecast
+      ? `## 概率评分
+
+- 冻结时间：${lockedForecast.lockedAt}
+- 冻结概率：下行 ${lockedForecast.downside}% · 基准 ${lockedForecast.base}% · 上行 ${lockedForecast.upside}%
+- 实际结果：${lockedForecast.outcome ? statusScenarioLabel(lockedForecast.outcome) : "尚未结算"}
+${forecastScores ? `- Brier：${forecastScores.brier}\n- RPS：${forecastScores.rps}` : "- 评分：等待实际结果"}
+
+> 单次得分不能证明预测系统已经校准；需要跨多轮、同口径样本评估。
+`
+      : "";
+    const marketContext = marketSnapshotInline(marketSnapshot);
+    const marketScenarioLine = marketSnapshotApplies
+      ? `\n  - 同时点市场快照（仅作风险偏好代理）：${marketContext}；未参与本情景的概率、触发器或失效条件计算。`
+      : "";
+    const marketReportSection = marketSnapshotApplies
+      ? marketSnapshotState === "ready" && marketSnapshot
+        ? `## 市场定价快照（仅作风险偏好代理）
+
+- 采集时间：${formatSnapshotTime(marketSnapshot.capturedAt)}
+- 采集状态：${marketSnapshot.status === "ok" ? "主源正常" : marketSnapshot.status === "degraded" ? "主源失败，已切换备用源" : "全部来源不可用"}
+${marketSnapshot.assets
+  .map(
+    (asset) =>
+      `- ${asset.symbol}：24h 涨跌 ${formatSnapshotChange(asset.change24hPct)}；24h 成交额 ${formatSnapshotVolume(asset.volume24h, asset.quoteCurrency)}（${asset.volumeScope}）；源更新时间 ${formatSnapshotTime(asset.sourceUpdatedAt)}`,
+  )
+  .join("\n")}
+
+### 数据来源与降级记录
+
+${marketSnapshot.attemptedSources
+  .map((source) => {
+    const used = marketSnapshot.assets.some(
+      (asset) => asset.sourceName === source.name && asset.change24hPct !== null,
+    );
+    return `- ${source.role === "primary" ? "主源" : "备用源"}：[${source.name}](${source.url})${used ? "（本次采用）" : ""}`;
+  })
+  .join("\n")}
+${
+  marketSnapshot.failures.length
+    ? marketSnapshot.failures
+        .map((item) => `- 失败：${item.sourceName} — ${item.message}`)
+        .join("\n")
+    : "- 本次没有来源失败。"
+}
+
+> ${MARKET_SNAPSHOT_DISCLAIMER}
+`
+        : `## 市场定价快照（仅作风险偏好代理）
+
+- 状态：${marketSnapshotState === "error" ? "接口请求失败" : "采集中，尚未写入数值"}
+- 降级规则：不使用缓存、估算值或模型生成值补齐；快照缺失不改变任何情景逻辑。
+
+> ${MARKET_SNAPSHOT_DISCLAIMER}
+`
+      : "";
     return `# Debate & Forecast 推演报告
 
 > ${modeLine}
@@ -302,6 +455,8 @@ export function DebateWorkbench() {
 ## 决策问题
 
 ${topic}
+
+${marketReportSection}
 
 ## 议题识别与争议轴
 
@@ -324,6 +479,8 @@ ${claimLines}
 - 已解决准确度：${resolvedAccuracy}%
 - 验证覆盖率：${coverage}%
 
+${scoringSection}
+
 ## 本轮综合
 
 ${profile.verdict}
@@ -342,13 +499,13 @@ ${profile.disputes.map((item) => `- ${item}`).join("\n")}
 
 - 基准 ${baseWeight}% · ${profile.scenarios.base.title}：${profile.scenarios.base.summary}
   - 触发：${profile.scenarios.base.trigger}
-  - 失效：${profile.scenarios.base.invalid}
+  - 失效：${profile.scenarios.base.invalid}${marketScenarioLine}
 - 上行 ${upsideWeight}% · ${profile.scenarios.upside.title}：${profile.scenarios.upside.summary}
   - 触发：${profile.scenarios.upside.trigger}
-  - 失效：${profile.scenarios.upside.invalid}
+  - 失效：${profile.scenarios.upside.invalid}${marketScenarioLine}
 - 下行 ${downsideWeight}% · ${profile.scenarios.downside.title}：${profile.scenarios.downside.summary}
   - 触发：${profile.scenarios.downside.trigger}
-  - 失效：${profile.scenarios.downside.invalid}
+  - 失效：${profile.scenarios.downside.invalid}${marketScenarioLine}
 
 ## 下一验证事件
 
@@ -360,7 +517,7 @@ ${sourceLines}
 
 > 能力边界：规则模式不连接实时数据；AI 深度模式只有在服务端配置 OpenAI Platform API 后才会调用模型与网页检索。ChatGPT Plus 入口使用 ChatGPT 会话能力，不等同于网页 API 额度。
 `;
-  }, [activeDeepResult, baseWeight, claims, coverage, downsideWeight, profile, resolvedAccuracy, roles, topic, turns, upsideWeight]);
+  }, [activeDeepResult, baseWeight, claims, coverage, downsideWeight, lockedForecast, marketSnapshot, marketSnapshotApplies, marketSnapshotState, profile, resolvedAccuracy, roles, topic, turns, upsideWeight]);
 
   async function startDebate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -373,8 +530,10 @@ ${sourceLines}
     setSelectionRevision((current) => current + 1);
     setActiveTurnIndex(0);
     setDeepResult(null);
+    setLockedForecast(null);
     setDeepRunMessage("");
     setDeepRunState(engineMode === "ai" ? "loading" : "idle");
+    setMarketSnapshotRevision((current) => current + 1);
     setIsPlaying(
       engineMode === "rules" &&
         !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -518,6 +677,36 @@ ${sourceLines}
     setUpsideWeight(Math.min(value, 100 - baseWeight));
   }
 
+  function lockScenarioForecast() {
+    setLockedForecast({
+      base: baseWeight,
+      upside: upsideWeight,
+      downside: downsideWeight,
+      lockedAt: new Date().toISOString(),
+      outcome: null,
+    });
+  }
+
+  function resolveScenarioForecast(outcome: ScenarioOutcome) {
+    setLockedForecast((current) => current ? { ...current, outcome } : current);
+  }
+
+  function resetScenarioForecast() {
+    setLockedForecast(null);
+  }
+
+  function stageCounterfactual(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const variable = counterfactual.trim();
+    if (!variable) return;
+    setDraftTopic(`${topic}\n\n反事实变量：${variable}`);
+    setCounterfactualMessage("变量已写入议题草稿；请回到左侧确认后开始新一轮推演。");
+    window.requestAnimationFrame(() => {
+      document.getElementById("topic")?.scrollIntoView({ behavior: "auto", block: "center" });
+      document.getElementById("topic")?.focus({ preventScroll: true });
+    });
+  }
+
   async function copyReport() {
     try {
       await navigator.clipboard.writeText(report);
@@ -539,11 +728,23 @@ ${sourceLines}
       roles,
       predictions: claims,
       citations: activeDeepResult?.citations ?? [],
+      market_snapshot: marketSnapshotApplies
+        ? marketSnapshot ?? {
+            status: marketSnapshotState,
+            disclaimer: MARKET_SNAPSHOT_DISCLAIMER,
+          }
+        : null,
       scenarios: {
         base: baseWeight,
         upside: upsideWeight,
         downside: downsideWeight,
       },
+      forecast_scoring: lockedForecast
+        ? {
+            ...lockedForecast,
+            scores: calculateScenarioScores(lockedForecast),
+          }
+        : null,
     };
     downloadText(
       "forecast-ledger.json",
@@ -734,6 +935,17 @@ ${sourceLines}
 
           {view === "debate" && (
             <div className="debate-view">
+              <CouncilDiagnostics
+                stage={activeTurn.stage}
+                roleCount={roles.length}
+                evidenceCount={profile.evidenceItems.length}
+                citationCount={activeDeepResult?.citations.length ?? 0}
+                visibleTurnCount={visibleTurns.length}
+                totalTurnCount={turns.length}
+                concessionCount={concessionCount}
+                disputeCount={profile.disputes.length}
+                grounded={Boolean(activeDeepResult?.grounded)}
+              />
               <section
                 className="panel roundtable-panel"
                 aria-labelledby="roundtable-title"
@@ -996,6 +1208,18 @@ ${sourceLines}
                 </div>
               </div>
 
+              <ForecastScoringLab
+                weights={{
+                  base: baseWeight,
+                  upside: upsideWeight,
+                  downside: downsideWeight,
+                }}
+                lockedForecast={lockedForecast}
+                onLock={lockScenarioForecast}
+                onOutcome={resolveScenarioForecast}
+                onReset={resetScenarioForecast}
+              />
+
               <div className="claim-ledger">
                 {claims.map((claim) => (
                   <article className="claim-row" key={claim.id} data-status={claim.status}>
@@ -1071,6 +1295,42 @@ ${sourceLines}
                 <p>下行情景自动取剩余权重：{downsideWeight}%</p>
               </div>
 
+              <form className="counterfactual-lab" onSubmit={stageCounterfactual}>
+                <header>
+                  <div>
+                    <span>COUNTERFACTUAL INJECTION</span>
+                    <h3>向下一轮注入一个变量</h3>
+                  </div>
+                  <p>模拟政策、价格、供给或时间变化；变量会进入新议题，不会悄悄改写当前纪要。</p>
+                </header>
+                <label htmlFor="counterfactual">反事实变量</label>
+                <div>
+                  <input
+                    id="counterfactual"
+                    value={counterfactual}
+                    onChange={(event) => {
+                      setCounterfactual(event.target.value);
+                      setCounterfactualMessage("");
+                    }}
+                    placeholder="例如：10 年期实际利率两周内上升 40bp"
+                  />
+                  <button type="submit" className="button secondary" disabled={!counterfactual.trim()}>
+                    写入新议题
+                  </button>
+                </div>
+                <p className="field-help" role="status">{counterfactualMessage || "当前结果保持冻结；开始新一轮后才重新选角与计算。"}</p>
+              </form>
+
+              {marketSnapshotApplies && (
+                <MarketSnapshotPanel
+                  snapshot={marketSnapshot}
+                  state={marketSnapshotState}
+                  onRefresh={() =>
+                    setMarketSnapshotRevision((current) => current + 1)
+                  }
+                />
+              )}
+
               <div className="scenario-grid">
                 <article className="scenario-card primary-scenario">
                   <div><span>BASE</span><strong>{baseWeight}%</strong></div>
@@ -1080,6 +1340,12 @@ ${sourceLines}
                     <div><dt>触发</dt><dd>{profile.scenarios.base.trigger}</dd></div>
                     <div><dt>失效</dt><dd>{profile.scenarios.base.invalid}</dd></div>
                   </dl>
+                  {marketSnapshotApplies && (
+                    <ScenarioMarketSnapshot
+                      snapshot={marketSnapshot}
+                      state={marketSnapshotState}
+                    />
+                  )}
                 </article>
                 <article className="scenario-card">
                   <div><span>UPSIDE</span><strong>{upsideWeight}%</strong></div>
@@ -1089,6 +1355,12 @@ ${sourceLines}
                     <div><dt>触发</dt><dd>{profile.scenarios.upside.trigger}</dd></div>
                     <div><dt>失效</dt><dd>{profile.scenarios.upside.invalid}</dd></div>
                   </dl>
+                  {marketSnapshotApplies && (
+                    <ScenarioMarketSnapshot
+                      snapshot={marketSnapshot}
+                      state={marketSnapshotState}
+                    />
+                  )}
                 </article>
                 <article className="scenario-card">
                   <div><span>DOWNSIDE</span><strong>{downsideWeight}%</strong></div>
@@ -1098,6 +1370,12 @@ ${sourceLines}
                     <div><dt>触发</dt><dd>{profile.scenarios.downside.trigger}</dd></div>
                     <div><dt>失效</dt><dd>{profile.scenarios.downside.invalid}</dd></div>
                   </dl>
+                  {marketSnapshotApplies && (
+                    <ScenarioMarketSnapshot
+                      snapshot={marketSnapshot}
+                      state={marketSnapshotState}
+                    />
+                  )}
                 </article>
               </div>
 
@@ -1145,11 +1423,12 @@ ${sourceLines}
         </section>
       </main>
 
-      <footer className="inline-footer">
-        <p>
-          Debate &amp; Forecast Workbench · 动态选角、预测审计、交叉质询、条件情景。
-          规则模式不连接实时数据；AI 深度模式与 ChatGPT Plus 入口严格分开授权与计费。
-        </p>
+      <footer className="statement-footer">
+        <p>分歧不是噪音。没有证据的共识，才是。</p>
+        <div>
+          <strong>Debate &amp; Forecast Workbench</strong>
+          <span>动态选角 · 预测审计 · 条件情景 · 只把已验证内容写成事实</span>
+        </div>
       </footer>
     </div>
   );
