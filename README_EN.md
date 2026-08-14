@@ -71,8 +71,14 @@ For skill-only installation, use the smaller [standalone skill repository](https
 - secretary synthesis;
 - prior-forecast review;
 - three conditional scenarios;
+- a visible five-stage protocol from evidence intake to conditional minutes;
+- frozen scenario probabilities with post-outcome Brier and RPS scoring;
+- one-variable counterfactual injection that starts a new topic-analysis and casting pass;
+- timestamped market snapshots for Warsh/FOMC topics, isolated as risk-sentiment context rather than scenario inputs;
 - rules and AI deep modes;
 - a ChatGPT/Plus connection guide.
+
+See [`workbench/docs/github-landscape.md`](./workbench/docs/github-landscape.md) for the comparison with TradingAgents, MiroFish, OpenMAIC, agentic-forecasting, and related projects, including license boundaries and adoption decisions. AGPL projects were studied for product ideas only; no code or artwork was copied.
 
 <table>
   <tr>
@@ -214,7 +220,7 @@ npm run lint
 npm test
 ```
 
-Tests cover server rendering, fail-closed AI configuration, MCP initialization, CORS, tool discovery, read-only annotations, topic-dependent casting, and the secretary-report MCP App resource.
+Tests cover server rendering, fail-closed AI configuration, MCP initialization, CORS, tool discovery, read-only annotations, topic-dependent casting, market-snapshot source/fallback/timestamp behavior, isolation of market context from scenario logic, and the secretary-report MCP App resource.
 
 ## Trust boundaries
 
@@ -245,4 +251,3 @@ debate-and-forecast-suite/
 - Public MCP: <https://debate-council-mcp.meishanlu33.chatgpt.site>
 
 The three source trees in this repository were exported from known, deployed commits. Uncommitted experiments in the original working directories were deliberately excluded.
-

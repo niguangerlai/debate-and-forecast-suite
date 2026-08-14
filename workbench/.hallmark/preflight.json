@@ -1,10 +1,10 @@
 {
-  "scanned_at": "2026-08-07",
+  "scanned_at": "2026-08-14",
   "framework": "Next.js 16.2.6 via vinext and Vite",
-  "font_stack": ["Geist", "Geist Mono"],
-  "palette": "starter light/dark hex variables",
-  "motion": "motion-cut; no animation library installed",
-  "spacing": "no established project scale",
-  "preserve": ["vinext structure", "Tailwind v4 import", "Geist font variables"],
-  "introduce": ["Hallmark token system", "macrostructure", "accessible interaction states", "responsive rules"]
+  "font_stack": ["Cormorant Garamond", "Geist"],
+  "palette": "custom OKLCH obsidian paper, warm ink, antique-brass accent, semantic status colors",
+  "motion": "CSS speaker-switch, statement-arrive, secretary-shift, reduced-motion fallback; no animation library",
+  "spacing": "4px-derived token scale from 0.125rem to 9rem",
+  "preserve": ["original wuxia role portraits", "CSS roundtable chamber", "dynamic role selection", "rules and AI dual engine", "market snapshot isolation"],
+  "introduce": ["Narrative Workflow macrostructure", "five-stage council observability", "forecast lock and scoring", "counterfactual injection", "N5 floating navigation", "Ft5 statement footer"]
 }

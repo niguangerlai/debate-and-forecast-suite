@@ -10,6 +10,7 @@
 
 - **规则推演**：本地规则引擎完成议题识别、动态选角、交叉质询骨架、预测复盘和三情景；不调用模型，没有 API 成本。
 - **AI 深度推演**：服务端调用 OpenAI Responses API，使用网页检索和结构化输出，生成更完整的角色发言、证据引用、旧预测审计与情景路径。
+- **市场定价快照**：沃什/FOMC 类议题会单独采集 BTC、ETH 的 24 小时涨跌与成交额，保留采集时间、源更新时间和实际来源；它只作为风险偏好代理。
 - API 密钥只在服务端读取，不会进入浏览器、下载报告或 Git 仓库。
 - ChatGPT Plus 与 OpenAI Platform API 是不同产品；网页深度模式使用 API 单独计费。
 
@@ -40,6 +41,12 @@ flowchart LR
   A --> S[三情景与证伪条件]
   S --> R[秘书处完整报告]
 ```
+
+工作台还提供三项可审计能力：五阶段议会协议显示本轮推进位置；情景概率可以先冻结、事后登记结果并计算 Brier/RPS；反事实变量只写入下一轮议题，不会悄悄改写当前纪要。
+
+## GitHub 项目对标
+
+本项目比较了 TradingAgents、MiroFish、OpenMAIC、agentic-forecasting、AgentVerse 等开源方案，并把其中适合本工作台的思想落成了过程可视化、预测评分和反事实注入。完整能力矩阵、许可证边界和未采纳事项见 [docs/github-landscape.md](docs/github-landscape.md)。其中 MiroFish 使用 AGPL-3.0，本项目只借鉴公开的产品思想，没有复制其代码或素材。
 
 ## 本地运行
 
@@ -78,10 +85,13 @@ npm test
 
 `npm test` 会验证页面服务端渲染、无密钥时 AI 模式明确失败而不伪造结果，以及 MCP 初始化、工具发现和工具调用。
 
+市场快照默认使用 CoinGecko Simple Price；若主源失败，降级到 Binance Spot 24hr Ticker，并把成交额口径明确标为单一交易所 USDT 现货。两者都失败时只显示“不可用”，不会用缓存、估算值或模型生成值补齐。静态测试同时锁定：快照出现在生成报告和三张情景卡中，但不会进入情景概率、触发器或失效条件的计算链。
+
 ## 重要边界
 
-- 规则模式是结构化思考工具，不是实时事实研究。
+- 规则引擎是结构化思考工具，不使用实时数据生成或修改情景逻辑；沃什/FOMC 类议题旁挂的市场快照是独立的同时点观察。
 - AI 模式只把实际检索引用显示为可点击来源；没有引用时会明确降级。
+- BTC、ETH 的涨跌和成交额仅是风险偏好代理，不能解释为 FOMC 结论、委员会票型或政策路径。
 - 情景概率是条件性判断，不是投资承诺。
 - 工具不会执行交易、修改外部账户或写入第三方系统。
 - 市场、政策和公司结论具有时效性，必须保留分析时点与证伪条件。
@@ -147,3 +157,7 @@ npm test
 ```
 
 The product deliberately fails closed: if API configuration or grounded citations are missing, it says so instead of presenting rules-only output as live AI research.
+
+## GitHub landscape
+
+The workbench was compared with TradingAgents, MiroFish, OpenMAIC, agentic-forecasting, AgentVerse, and related projects. The implemented takeaways are a visible five-stage council protocol, locked forecast probabilities with post-outcome Brier/RPS scoring, and counterfactual injection that creates a new debate without rewriting the current record. See [docs/github-landscape.md](docs/github-landscape.md) for the full comparison and license boundaries. No AGPL implementation or artwork was copied from MiroFish.
